@@ -16,6 +16,7 @@ from db.repository import ETFRepository
 from collectors.cathay import CathayCollector
 from collectors.moneydj import MoneyDJCollector
 from collectors.twse_nav import TWSENavCollector
+from collectors.stock_code_resolver import get_default_resolver
 
 
 def get_collectors():
@@ -380,6 +381,26 @@ def search_stock(keyword: str):
         print()
 
 
+def backfill_codes() -> int:
+    """
+    從臺灣證交所 ISIN (上市/上櫃/興櫃) 取得官方對照表，補齊既有持股紀錄的股票代號
+    """
+    print("[*] 正在載入臺灣證交所 ISIN (上市/上櫃/興櫃) 股票名稱與代號對照表...")
+    resolver = get_default_resolver()
+    name_to_code = resolver.load(force=True)
+    if not name_to_code:
+        print("[!] 未能取得 ISIN 股票代號對照表。")
+        return 0
+    print(f"    [OK] 已載入 {len(name_to_code)} 筆官方有價證券對照表。")
+
+    engine, SessionFactory = init_db()
+    with SessionFactory() as session:
+        repo = ETFRepository(session)
+        updated = repo.backfill_stock_codes(name_to_code)
+        print(f"    [OK] 成功補齊 {updated} 筆持股明細的股票代號！\n")
+        return updated
+
+
 def main():
     parser = argparse.ArgumentParser(description="台灣投信 ETF 持股明細與每日淨值歷史資料庫系統")
     subparsers = parser.add_subparsers(dest="command", help="操作子命令")
@@ -405,6 +426,9 @@ def main():
     # export 命令
     export_parser = subparsers.add_parser("export", help="將持股與每日淨值歷史匯出為 CSV")
     export_parser.add_argument("--dir", default="data", help="輸出資料夾 (預設 data)")
+
+    # backfill-codes 命令
+    subparsers.add_parser("backfill-codes", help="從證交所 ISIN 補齊資料庫既有持股的股票代號")
 
     # list 命令
     subparsers.add_parser("list", help="列出資料庫現存所有 ETF 與最新淨值")
@@ -451,6 +475,8 @@ def main():
         show_nav_history(args.code, args.limit)
     elif args.command == "export":
         export_csv(args.dir)
+    elif args.command == "backfill-codes":
+        backfill_codes()
     elif args.command == "list":
         list_funds()
     elif args.command == "show":

@@ -7,6 +7,7 @@ import pandas as pd
 from bs4 import BeautifulSoup
 
 from .base import BaseCollector, ETFPayload, HoldingItem
+from .stock_code_resolver import StockCodeResolver, get_default_resolver
 
 
 class MoneyDJCollector(BaseCollector):
@@ -16,10 +17,11 @@ class MoneyDJCollector(BaseCollector):
     """
     BASE_URL = "https://www.moneydj.com/ETF/X/Basic/Basic0007a.xdjhtm"
 
-    def __init__(self):
+    def __init__(self, code_resolver: Optional[StockCodeResolver] = None):
         self.headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         }
+        self.code_resolver = code_resolver or get_default_resolver()
 
     def fetch_holdings(self, etf_code: str, target_date: Optional[date] = None) -> Optional[ETFPayload]:
         url = f"{self.BASE_URL}?etfid={etf_code}.TW"
@@ -71,9 +73,10 @@ class MoneyDJCollector(BaseCollector):
                         except ValueError:
                             shares = None
 
+                        resolved_code = self.code_resolver.resolve(name, fallback=name)
                         all_holdings.append(
                             HoldingItem(
-                                stock_code=name,
+                                stock_code=resolved_code,
                                 stock_name=name,
                                 shares=shares,
                                 weight=weight,

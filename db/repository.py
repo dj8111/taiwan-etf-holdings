@@ -272,3 +272,36 @@ class ETFRepository:
             }
             for r in results
         ]
+
+    def backfill_stock_codes(self, name_to_code: Dict[str, str]) -> int:
+        """
+        補齊 etf_holdings 中 stock_code 仍為中文名稱（stock_code == stock_name）的股票代號
+        """
+        rows = (
+            self.session.query(ETFHolding)
+            .filter(ETFHolding.stock_code == ETFHolding.stock_name)
+            .all()
+        )
+        if not rows:
+            return 0
+
+        existing_keys = set(
+            self.session.query(ETFHolding.etf_code, ETFHolding.record_date, ETFHolding.stock_code).all()
+        )
+
+        updated = 0
+        for row in rows:
+            new_code = name_to_code.get(row.stock_name.strip())
+            if not new_code or new_code == row.stock_code:
+                continue
+            key = (row.etf_code, row.record_date, new_code)
+            if key in existing_keys:
+                continue
+            existing_keys.discard((row.etf_code, row.record_date, row.stock_code))
+            existing_keys.add(key)
+            row.stock_code = new_code
+            updated += 1
+
+        if updated:
+            self.session.commit()
+        return updated
