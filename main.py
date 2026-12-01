@@ -383,20 +383,20 @@ def search_stock(keyword: str):
 
 def backfill_codes() -> int:
     """
-    從臺灣證交所 ISIN (上市/上櫃/興櫃) 取得官方對照表，補齊既有持股紀錄的股票代號
+    從臺灣證交所 ISIN、海外股票代號快取及 SEC 清單補齊既有持股紀錄的股票代號
     """
-    print("[*] 正在載入臺灣證交所 ISIN (上市/上櫃/興櫃) 股票名稱與代號對照表...")
+    print("[*] 正在載入台股 ISIN 與海外股票代號對照表...")
     resolver = get_default_resolver()
     name_to_code = resolver.load(force=True)
     if not name_to_code:
-        print("[!] 未能取得 ISIN 股票代號對照表。")
+        print("[!] 未能取得股票代號對照表。")
         return 0
-    print(f"    [OK] 已載入 {len(name_to_code)} 筆官方有價證券對照表。")
+    print(f"    [OK] 已載入 {len(name_to_code)} 筆證券名稱代號對照表。")
 
     engine, SessionFactory = init_db()
     with SessionFactory() as session:
         repo = ETFRepository(session)
-        updated = repo.backfill_stock_codes(name_to_code)
+        updated = repo.backfill_stock_codes(name_to_code, resolve_fn=resolver.resolve)
         print(f"    [OK] 成功補齊 {updated} 筆持股明細的股票代號！\n")
         return updated
 

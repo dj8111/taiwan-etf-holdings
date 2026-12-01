@@ -273,9 +273,9 @@ class ETFRepository:
             for r in results
         ]
 
-    def backfill_stock_codes(self, name_to_code: Dict[str, str]) -> int:
+    def backfill_stock_codes(self, name_to_code: Dict[str, str], resolve_fn=None) -> int:
         """
-        補齊 etf_holdings 中 stock_code 仍為中文名稱（stock_code == stock_name）的股票代號
+        補齊 etf_holdings 中 stock_code 仍為名稱（stock_code == stock_name）的股票代號
         """
         rows = (
             self.session.query(ETFHolding)
@@ -291,7 +291,8 @@ class ETFRepository:
 
         updated = 0
         for row in rows:
-            new_code = name_to_code.get(row.stock_name.strip())
+            raw_name = row.stock_name.strip()
+            new_code = resolve_fn(raw_name, fallback=raw_name) if resolve_fn else name_to_code.get(raw_name)
             if not new_code or new_code == row.stock_code:
                 continue
             key = (row.etf_code, row.record_date, new_code)
