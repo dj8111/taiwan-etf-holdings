@@ -34,6 +34,9 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- ECharts -->
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+  <!-- Three.js & 3d-force-graph (3D 星體知識圖譜) -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/3d-force-graph@1.73.4/dist/3d-force-graph.min.js"></script>
   <!-- Vue 3 -->
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <style>
@@ -95,6 +98,15 @@
             class="px-3 sm:px-4 py-1.5 rounded-lg transition-all flex items-center gap-2 cursor-pointer">
             <i class="fa-solid fa-crosshairs text-xs"></i> 
             <span>跨 ETF 追蹤個股</span>
+          </button>
+
+          <button 
+            type="button"
+            @click="switchTab('graph')"
+            :class="activeTab === 'graph' ? 'bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'"
+            class="px-3 sm:px-4 py-1.5 rounded-lg transition-all flex items-center gap-2 cursor-pointer">
+            <i class="fa-solid fa-diagram-project text-xs"></i> 
+            <span>3D 星體圖譜</span>
           </button>
         </nav>
 
@@ -797,6 +809,257 @@
 
       </section>
 
+      <!-- ===================================================================== -->
+      <!-- 分頁 4：3D 星體知識圖譜 (3D Celestial Knowledge Graph)                -->
+      <!-- ===================================================================== -->
+      <section v-show="activeTab === 'graph'" class="space-y-4">
+
+        <!-- 圖譜搜尋與控制列 -->
+        <div class="bg-dark-card border border-dark-border rounded-2xl p-4 sm:p-5 shadow-lg space-y-3">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                <i class="fa-solid fa-atom text-sky-400"></i>
+                ETF 持股 3D 星體知識圖譜
+              </h2>
+              <p class="text-xs text-slate-400 mt-0.5">
+                串聯最新一期 ETF 與成分股關聯；搜尋 ETF 標註對應持股，搜尋個股標註對應 ETF，點擊任一星體可飛入聚焦並檢視關聯明細。
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-dark-border text-slate-300 font-mono">
+                ETF 星體: <strong class="text-sky-400">{{ graphSummary.etf_count }}</strong>
+              </span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-dark-border text-slate-300 font-mono">
+                成分股星體: <strong class="text-amber-400">{{ graphSummary.stock_count }}</strong>
+              </span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-dark-border text-slate-300 font-mono">
+                關聯引力線: <strong class="text-emerald-400">{{ graphSummary.link_count }}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center pt-1">
+            <!-- 搜尋 ETF 標註持股 -->
+            <div class="md:col-span-4 flex gap-1.5">
+              <div class="relative flex-1">
+                <i class="fa-solid fa-layer-group absolute left-3 top-1/2 -translate-y-1/2 text-sky-400 text-xs"></i>
+                <input
+                  type="text"
+                  v-model="graphEtfInput"
+                  @keyup.enter="searchGraphByETF()"
+                  placeholder="搜尋 ETF 代號標註持股 (如 00401A, 0050)..."
+                  class="w-full bg-slate-900 border border-dark-border rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500">
+              </div>
+              <button
+                type="button"
+                @click="searchGraphByETF()"
+                :disabled="loadingGraph"
+                class="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-medium transition cursor-pointer disabled:opacity-50 shrink-0">
+                標註持股
+              </button>
+            </div>
+
+            <!-- 搜尋個股標註 ETF -->
+            <div class="md:col-span-4 flex gap-1.5">
+              <div class="relative flex-1">
+                <i class="fa-solid fa-crosshairs absolute left-3 top-1/2 -translate-y-1/2 text-amber-400 text-xs"></i>
+                <input
+                  type="text"
+                  v-model="graphStockInput"
+                  @keyup.enter="searchGraphByStock()"
+                  placeholder="搜尋股票代號或名稱標註 ETF (如 2330, NVDA)..."
+                  class="w-full bg-slate-900 border border-dark-border rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500">
+              </div>
+              <button
+                type="button"
+                @click="searchGraphByStock()"
+                :disabled="loadingGraph"
+                class="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-medium transition cursor-pointer disabled:opacity-50 shrink-0">
+                標註 ETF
+              </button>
+            </div>
+
+            <!-- 快捷與總覽控制 -->
+            <div class="md:col-span-4 flex flex-wrap items-center justify-end gap-1.5">
+              <button
+                type="button"
+                @click="resetGraphOverview()"
+                :disabled="loadingGraph"
+                class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-medium transition cursor-pointer">
+                <i class="fa-solid fa-globe mr-1 text-emerald-400"></i>全市場星圖
+              </button>
+              <button
+                type="button"
+                @click="resetGraphCamera()"
+                class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-dark-border rounded-xl text-xs transition cursor-pointer">
+                <i class="fa-solid fa-video mr-1"></i>重置視角
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 pt-1 border-t border-dark-border/60">
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block shadow shadow-sky-400/50"></span>ETF 恆星</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block shadow shadow-amber-400/50"></span>成分股行星</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>當前聚焦／標註星體</span>
+              <span class="text-slate-500">· 左鍵拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 點擊星體聚焦</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-slate-500">快速聚焦：</span>
+              <button @click="graphEtfInput='00401A'; searchGraphByETF()" class="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-sky-900/50 text-sky-300 cursor-pointer">00401A</button>
+              <button @click="graphEtfInput='0050'; searchGraphByETF()" class="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-sky-900/50 text-sky-300 cursor-pointer">0050</button>
+              <button @click="graphEtfInput='00757'; searchGraphByETF()" class="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-sky-900/50 text-sky-300 cursor-pointer">00757</button>
+              <button @click="graphStockInput='2330'; searchGraphByStock()" class="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-amber-900/50 text-amber-300 cursor-pointer">2330 台積電</button>
+              <button @click="graphStockInput='NVDA'; searchGraphByStock()" class="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-amber-900/50 text-amber-300 cursor-pointer">NVDA</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3D 星圖畫布 + 右側星體檢視器 -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+          <!-- 3D WebGL 星體畫布 -->
+          <div class="lg:col-span-8 bg-[#050811] border border-dark-border rounded-2xl overflow-hidden shadow-2xl relative h-[560px] sm:h-[640px]">
+            <div id="graph3dContainer" class="w-full h-full"></div>
+
+            <!-- 載入遮罩 -->
+            <div
+              v-if="loadingGraph"
+              class="absolute inset-0 bg-[#050811]/75 backdrop-blur-xs flex flex-col items-center justify-center gap-2 z-10 text-xs text-slate-300">
+              <i class="fa-solid fa-spinner fa-spin text-2xl text-sky-400"></i>
+              <span>正在建構 3D 星體知識圖譜...</span>
+            </div>
+
+            <!-- 左上角當前模式提示 -->
+            <div
+              v-if="graphError"
+              class="absolute top-3 left-3 right-3 bg-rose-950/85 border border-rose-500/40 text-rose-200 px-3 py-2 rounded-xl text-xs z-10">
+              {{ graphError }}
+            </div>
+          </div>
+
+          <!-- 右側星體詳細資料與關聯清單 -->
+          <div class="lg:col-span-4 bg-dark-card border border-dark-border rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col h-[560px] sm:h-[640px]">
+            <div v-if="!selectedGraphNode" class="flex-1 flex flex-col items-center justify-center text-center text-slate-400 px-4 space-y-3">
+              <div class="w-12 h-12 rounded-2xl bg-slate-900 border border-dark-border flex items-center justify-center text-sky-400">
+                <i class="fa-solid fa-hand-pointer text-xl"></i>
+              </div>
+              <div class="text-sm font-medium text-slate-200">點選任一 3D 星體檢視詳細資料</div>
+              <p class="text-xs text-slate-500 leading-relaxed">
+                點選藍色的「ETF 恆星」可展開其全部成分股與權重；點選金色的「成分股行星」可檢視持有該檔股票的所有 ETF 清單。
+              </p>
+            </div>
+
+            <template v-else>
+              <!-- 選中星體標頭 -->
+              <div class="border-b border-dark-border pb-3 space-y-2 shrink-0">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span
+                      :class="selectedGraphNode.node_type === 'etf' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/30'"
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium">
+                      {{ selectedGraphNode.node_type === 'etf' ? 'ETF 恆星' : '成分股行星' }}
+                    </span>
+                    <h3 class="text-base font-bold text-white mt-1.5">
+                      <span class="font-mono text-sky-400 mr-1.5">{{ selectedGraphNode.code }}</span>
+                      <span>{{ selectedGraphNode.name }}</span>
+                    </h3>
+                    <div class="text-[11px] text-slate-400 mt-0.5" v-if="selectedGraphNode.node_type === 'etf'">
+                      {{ selectedGraphNode.issuer }} · {{ selectedGraphNode.category }} · 基準日 {{ selectedGraphNode.record_date }}
+                    </div>
+                    <div class="text-[11px] text-slate-400 mt-0.5" v-else>
+                      共 {{ selectedNodeConnections.length }} 檔圖譜中 ETF 持有 · 最高權重 {{ selectedGraphNode.max_weight }}%
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    @click="clearGraphSelection()"
+                    class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center text-xs cursor-pointer shrink-0">
+                    <i class="fa-solid fa-times"></i>
+                  </button>
+                </div>
+
+                <!-- ETF 淨值摘要 -->
+                <div v-if="selectedGraphNode.node_type === 'etf' && selectedGraphNode.nav" class="grid grid-cols-3 gap-2 pt-1 text-xs">
+                  <div class="bg-slate-900/80 border border-dark-border rounded-lg px-2.5 py-1.5">
+                    <div class="text-[10px] text-slate-500">最新淨值</div>
+                    <div class="font-mono font-bold text-slate-100">${{ Number(selectedGraphNode.nav).toFixed(2) }}</div>
+                  </div>
+                  <div class="bg-slate-900/80 border border-dark-border rounded-lg px-2.5 py-1.5">
+                    <div class="text-[10px] text-slate-500">市價</div>
+                    <div class="font-mono font-bold text-slate-100">${{ selectedGraphNode.close_price ? Number(selectedGraphNode.close_price).toFixed(2) : '--' }}</div>
+                  </div>
+                  <div class="bg-slate-900/80 border border-dark-border rounded-lg px-2.5 py-1.5">
+                    <div class="text-[10px] text-slate-500">折溢價</div>
+                    <div class="font-mono font-bold" :class="(selectedGraphNode.premium_discount_pct || 0) >= 0 ? 'text-rose-400' : 'text-emerald-400'">
+                      {{ selectedGraphNode.premium_discount_pct !== null && selectedGraphNode.premium_discount_pct !== undefined ? ((selectedGraphNode.premium_discount_pct > 0 ? '+' : '') + Number(selectedGraphNode.premium_discount_pct).toFixed(2) + '%') : '--' }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 跳轉操作 -->
+                <div class="flex gap-2 pt-1">
+                  <button
+                    v-if="selectedGraphNode.node_type === 'etf'"
+                    type="button"
+                    @click="selectETF(selectedGraphNode.code); switchTab('analysis');"
+                    class="flex-1 py-1.5 px-3 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 rounded-lg text-xs font-medium transition cursor-pointer">
+                    <i class="fa-solid fa-chart-pie mr-1"></i>開啟 ETF 深度分析
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    @click="trackStock(selectedGraphNode.code !== selectedGraphNode.name ? selectedGraphNode.code : selectedGraphNode.name);"
+                    class="flex-1 py-1.5 px-3 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-medium transition cursor-pointer">
+                    <i class="fa-solid fa-crosshairs mr-1"></i>跨 ETF 追蹤此股
+                  </button>
+                </div>
+              </div>
+
+              <!-- 關聯節點清單 -->
+              <div class="pt-3 pb-1 flex items-center justify-between text-xs text-slate-400 shrink-0">
+                <span>
+                  {{ selectedGraphNode.node_type === 'etf' ? '標註成分股明細' : '標註持有此股之 ETF' }}
+                  ({{ selectedNodeConnections.length }})
+                </span>
+                <span class="font-mono text-[11px]">權重 / 股數</span>
+              </div>
+
+              <div class="flex-1 overflow-y-auto divide-y divide-slate-800/80 pr-1">
+                <div
+                  v-for="conn in selectedNodeConnections"
+                  :key="conn.node.id"
+                  @click="focusGraphNode(conn.node)"
+                  class="py-2 px-2 hover:bg-slate-800/70 rounded-lg cursor-pointer flex items-center justify-between gap-2 transition text-xs">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span
+                        class="font-mono font-bold shrink-0"
+                        :class="conn.node.node_type === 'etf' ? 'text-sky-400' : 'text-amber-400'">
+                        {{ conn.node.code }}
+                      </span>
+                      <span v-if="conn.node.name !== conn.node.code" class="text-slate-200 truncate">
+                        {{ conn.node.name }}
+                      </span>
+                    </div>
+                    <div class="text-[10px] text-slate-500 font-mono mt-0.5" v-if="conn.shares">
+                      {{ Number(conn.shares).toLocaleString() }} 股
+                    </div>
+                  </div>
+                  <div class="text-right font-mono font-semibold text-emerald-400 shrink-0">
+                    {{ conn.weight.toFixed(2) }}%
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+        </div>
+
+      </section>
+
     </main>
 
     <!-- 個股在該 ETF 的歷史走勢 Modal -->
@@ -979,6 +1242,17 @@
                 if (stockRankChartInstance) stockRankChartInstance.resize();
               });
             }
+          } else if (tabName === 'graph') {
+            nextTick(() => {
+              if (!graphDataCache.value) {
+                resetGraphOverview();
+              } else if (graph3dInstance) {
+                const container = document.getElementById('graph3dContainer');
+                if (container) {
+                  graph3dInstance.width(container.clientWidth).height(container.clientHeight);
+                }
+              }
+            });
           }
         };
 
@@ -1579,9 +1853,348 @@
           return '--';
         };
 
+        // 3D 星體知識圖譜狀態與函式
+        const graphEtfInput = ref('');
+        const graphStockInput = ref('');
+        const loadingGraph = ref(false);
+        const graphError = ref('');
+        const graphSummary = ref({ etf_count: 0, stock_count: 0, link_count: 0, total_weight_shown: 0 });
+        const graphDataCache = ref(null);
+        const selectedGraphNode = ref(null);
+        const highlightNodeIds = ref(new Set());
+        const highlightLinkKeys = ref(new Set());
+        let graph3dInstance = null;
+        let graphAbortController = null;
+        let graphRequestSeq = 0;
+        let graphCameraTimer = null;
+        let sharedSphereGeom = null;
+        let sharedMaterials = null;
+        const spriteCache = new Map();
+
+        const _escapeHtml = (val) => String(val ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+
+        const _disposeSpriteCache = () => {
+          for (const entry of spriteCache.values()) {
+            if (entry.material) {
+              if (entry.material.map) entry.material.map.dispose();
+              entry.material.dispose();
+            }
+          }
+          spriteCache.clear();
+        };
+
+        const _ensureSharedThreeAssets = () => {
+          if (!sharedSphereGeom) {
+            sharedSphereGeom = new THREE.SphereGeometry(1, 18, 18);
+          }
+          if (!sharedMaterials) {
+            sharedMaterials = {
+              selectedCore: new THREE.MeshBasicMaterial({ color: 0x34d399, opacity: 0.98, transparent: false }),
+              etfCore: new THREE.MeshBasicMaterial({ color: 0x38bdf8, opacity: 0.98, transparent: false }),
+              stockCore: new THREE.MeshBasicMaterial({ color: 0xfbbf24, opacity: 0.98, transparent: false }),
+              dimmedCore: new THREE.MeshBasicMaterial({ color: 0x1e293b, opacity: 0.35, transparent: true }),
+              selectedHalo: new THREE.MeshBasicMaterial({ color: 0x34d399, opacity: 0.32, transparent: true, depthWrite: false }),
+              etfHalo: new THREE.MeshBasicMaterial({ color: 0x38bdf8, opacity: 0.16, transparent: true, depthWrite: false }),
+              stockHalo: new THREE.MeshBasicMaterial({ color: 0xfbbf24, opacity: 0.16, transparent: true, depthWrite: false }),
+            };
+          }
+        };
+
+        const _linkKey = (link) => {
+          const s = typeof link.source === 'object' ? link.source.id : link.source;
+          const t = typeof link.target === 'object' ? link.target.id : link.target;
+          return `${s}__${t}`;
+        };
+
+        const selectedNodeConnections = computed(() => {
+          if (!selectedGraphNode.value || !graphDataCache.value) return [];
+          const targetId = selectedGraphNode.value.id;
+          const nodeMap = new Map(graphDataCache.value.nodes.map(n => [n.id, n]));
+          const conns = [];
+          for (const l of graphDataCache.value.links) {
+            const s = typeof l.source === 'object' ? l.source.id : l.source;
+            const t = typeof l.target === 'object' ? l.target.id : l.target;
+            if (s === targetId && nodeMap.has(t)) {
+              conns.push({ node: nodeMap.get(t), weight: l.weight, shares: l.shares });
+            } else if (t === targetId && nodeMap.has(s)) {
+              conns.push({ node: nodeMap.get(s), weight: l.weight, shares: l.shares });
+            }
+          }
+          conns.sort((a, b) => b.weight - a.weight);
+          return conns;
+        });
+
+        const _getStarLabelSprite = (cacheKey, text, colorHex) => {
+          if (spriteCache.has(cacheKey)) {
+            const cached = spriteCache.get(cacheKey);
+            const sprite = new THREE.Sprite(cached.material);
+            sprite.scale.set(cached.scaleX, cached.scaleY, 1);
+            return sprite;
+          }
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          const fontSize = 26;
+          ctx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
+          const textWidth = ctx.measureText(text).width;
+          canvas.width = Math.min(512, Math.ceil(textWidth + 24));
+          canvas.height = 44;
+          ctx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = 'rgba(5, 8, 17, 0.72)';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = colorHex;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+          const texture = new THREE.CanvasTexture(canvas);
+          const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
+          const scaleX = canvas.width / 12;
+          const scaleY = canvas.height / 12;
+          spriteCache.set(cacheKey, { material, scaleX, scaleY });
+          const sprite = new THREE.Sprite(material);
+          sprite.scale.set(scaleX, scaleY, 1);
+          return sprite;
+        };
+
+        const _refresh3DHighlightStyles = () => {
+          if (!graph3dInstance) return;
+          _ensureSharedThreeAssets();
+          const hasFocus = highlightNodeIds.value.size > 0;
+          graph3dInstance
+            .linkColor(link => {
+              if (!hasFocus) return 'rgba(148, 163, 184, 0.28)';
+              return highlightLinkKeys.value.has(_linkKey(link))
+                ? 'rgba(52, 211, 153, 0.9)'
+                : 'rgba(30, 41, 59, 0.14)';
+            })
+            .linkWidth(link => {
+              const base = Math.max(0.4, Math.min(3.2, (link.weight || 1) * 0.16));
+              if (!hasFocus) return base;
+              return highlightLinkKeys.value.has(_linkKey(link)) ? base * 1.7 : 0.3;
+            })
+            .linkDirectionalParticles(link => (hasFocus && highlightLinkKeys.value.has(_linkKey(link)) ? 2 : 0))
+            .nodeThreeObject(node => {
+              const isSelected = selectedGraphNode.value && selectedGraphNode.value.id === node.id;
+              const isHighlighted = highlightNodeIds.value.has(node.id);
+              const dimmed = hasFocus && !isHighlighted;
+
+              const group = new THREE.Group();
+              const baseRadius = node.node_type === 'etf'
+                ? Math.max(3.6, Math.min(8.5, 3.2 + Math.sqrt(node.degree || 1) * 0.7))
+                : Math.max(2.4, Math.min(7.2, 2.2 + Math.sqrt(node.degree || 1) * 0.85));
+
+              const coreMat = isSelected
+                ? sharedMaterials.selectedCore
+                : dimmed
+                  ? sharedMaterials.dimmedCore
+                  : (node.node_type === 'etf' ? sharedMaterials.etfCore : sharedMaterials.stockCore);
+
+              const coreMesh = new THREE.Mesh(sharedSphereGeom, coreMat);
+              coreMesh.scale.setScalar(isSelected ? baseRadius * 1.25 : baseRadius);
+              group.add(coreMesh);
+
+              if (!dimmed) {
+                const haloMat = isSelected
+                  ? sharedMaterials.selectedHalo
+                  : (node.node_type === 'etf' ? sharedMaterials.etfHalo : sharedMaterials.stockHalo);
+                const haloMesh = new THREE.Mesh(sharedSphereGeom, haloMat);
+                haloMesh.scale.setScalar(baseRadius * (isSelected ? 1.85 : 1.45));
+                group.add(haloMesh);
+              }
+
+              if (isSelected || isHighlighted || (!hasFocus && (node.node_type === 'etf' || (node.degree || 0) >= 3))) {
+                const labelText = node.name && node.name !== node.code ? `${node.code} ${node.name}` : node.code;
+                const lblColor = isSelected ? '#6ee7b7' : (node.node_type === 'etf' ? '#bae6fd' : '#fde68a');
+                const sprite = _getStarLabelSprite(`${node.id}|${lblColor}`, labelText, lblColor);
+                sprite.position.set(0, baseRadius + 4.5, 0);
+                group.add(sprite);
+              }
+              return group;
+            });
+        };
+
+        const focusGraphNode = (node, flyCamera = true) => {
+          if (!node || !graphDataCache.value) return;
+          selectedGraphNode.value = node;
+          const nSet = new Set([node.id]);
+          const lSet = new Set();
+          for (const l of graphDataCache.value.links) {
+            const s = typeof l.source === 'object' ? l.source.id : l.source;
+            const t = typeof l.target === 'object' ? l.target.id : l.target;
+            if (s === node.id || t === node.id) {
+              nSet.add(s);
+              nSet.add(t);
+              lSet.add(`${s}__${t}`);
+            }
+          }
+          highlightNodeIds.value = nSet;
+          highlightLinkKeys.value = lSet;
+          _refresh3DHighlightStyles();
+
+          if (flyCamera && graph3dInstance && node.x !== undefined) {
+            const distance = 110;
+            const distRatio = 1 + distance / Math.hypot(node.x || 1, node.y || 1, node.z || 1);
+            graph3dInstance.cameraPosition(
+              { x: (node.x || 0) * distRatio, y: (node.y || 0) * distRatio, z: (node.z || 0) * distRatio },
+              node,
+              900
+            );
+          }
+        };
+
+        const clearGraphSelection = () => {
+          selectedGraphNode.value = null;
+          highlightNodeIds.value = new Set();
+          highlightLinkKeys.value = new Set();
+          _refresh3DHighlightStyles();
+        };
+
+        const resetGraphCamera = () => {
+          if (graph3dInstance) {
+            graph3dInstance.cameraPosition({ x: 0, y: 0, z: 280 }, { x: 0, y: 0, z: 0 }, 800);
+          }
+        };
+
+        const _render3DGraph = (data) => {
+          const container = document.getElementById('graph3dContainer');
+          if (!container || typeof ForceGraph3D === 'undefined') return;
+
+          if (!graph3dInstance) {
+            graph3dInstance = ForceGraph3D()(container)
+              .backgroundColor('#050811')
+              .width(container.clientWidth || 720)
+              .height(container.clientHeight || 600)
+              .showNavInfo(false)
+              .nodeLabel(node => {
+                const safeCode = _escapeHtml(node.code);
+                const safeName = node.name && node.name !== node.code ? ` ${_escapeHtml(node.name)}` : '';
+                const safeDeg = Number(node.degree || 0);
+                if (node.node_type === 'etf') {
+                  return `<div style="padding:4px 8px;font-size:12px;"><b>${safeCode}${safeName}</b><br/>ETF 恆星 · ${safeDeg} 檔持股</div>`;
+                }
+                return `<div style="padding:4px 8px;font-size:12px;"><b>${safeCode}${safeName}</b><br/>成分股行星 · ${safeDeg} 檔 ETF 持有</div>`;
+              })
+              .linkDirectionalParticleWidth(1.8)
+              .linkDirectionalParticleSpeed(0.006)
+              .onNodeClick(node => focusGraphNode(node, true))
+              .onBackgroundClick(() => clearGraphSelection());
+
+            // 宇宙背景星塵粒子
+            const scene = graph3dInstance.scene();
+            const starCount = 900;
+            const starPos = new Float32Array(starCount * 3);
+            for (let i = 0; i < starCount * 3; i++) {
+              starPos[i] = (Math.random() - 0.5) * 1600;
+            }
+            const starGeo = new THREE.BufferGeometry();
+            starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+            const starMat = new THREE.PointsMaterial({ color: 0x64748b, size: 1.5, transparent: true, opacity: 0.55 });
+            scene.add(new THREE.Points(starGeo, starMat));
+          }
+
+          if (graphCameraTimer) {
+            clearTimeout(graphCameraTimer);
+            graphCameraTimer = null;
+          }
+          _disposeSpriteCache();
+          graphDataCache.value = data;
+          graphSummary.value = data.summary || { etf_count: 0, stock_count: 0, link_count: 0, total_weight_shown: 0 };
+          selectedGraphNode.value = null;
+          highlightNodeIds.value = new Set();
+          highlightLinkKeys.value = new Set();
+
+          graph3dInstance.graphData({ nodes: data.nodes, links: data.links });
+          _refresh3DHighlightStyles();
+
+          if (data.focus && data.focus.id) {
+            const focusNode = data.nodes.find(n => n.id === data.focus.id);
+            if (focusNode) {
+              graphCameraTimer = setTimeout(() => focusGraphNode(focusNode, true), 450);
+              return;
+            }
+          }
+          graphCameraTimer = setTimeout(() => resetGraphCamera(), 300);
+        };
+
+        const loadGraph = async (params = {}) => {
+          if (graphAbortController) {
+            graphAbortController.abort();
+          }
+          graphAbortController = new AbortController();
+          const reqId = ++graphRequestSeq;
+          loadingGraph.value = true;
+          graphError.value = '';
+          try {
+            const qs = new URLSearchParams();
+            if (params.etf_code) qs.set('etf_code', params.etf_code);
+            if (params.stock_keyword) qs.set('stock_keyword', params.stock_keyword);
+            if (params.min_weight !== undefined) qs.set('min_weight', String(params.min_weight));
+            if (params.top_etfs !== undefined) qs.set('top_etfs', String(params.top_etfs));
+            if (params.top_holdings_per_etf !== undefined) qs.set('top_holdings_per_etf', String(params.top_holdings_per_etf));
+
+            const res = await fetch(`/api/graph?${qs.toString()}`, { signal: graphAbortController.signal });
+            if (reqId !== graphRequestSeq) return;
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.detail || '圖譜資料載入失敗');
+            }
+            const data = await res.json();
+            if (reqId !== graphRequestSeq) return;
+            if (!data.nodes || data.nodes.length === 0) {
+              graphError.value = '查無符合條件的星體關聯資料，請嘗試其他代號或關鍵字。';
+            }
+            _render3DGraph(data);
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (reqId === graphRequestSeq) {
+              graphError.value = err.message || '圖譜載入異常';
+            }
+          } finally {
+            if (reqId === graphRequestSeq) {
+              loadingGraph.value = false;
+            }
+          }
+        };
+
+        const searchGraphByETF = () => {
+          if (loadingGraph.value) return;
+          const code = graphEtfInput.value.trim().toUpperCase();
+          if (!code) return;
+          graphStockInput.value = '';
+          loadGraph({ etf_code: code, top_holdings_per_etf: 100 });
+        };
+
+        const searchGraphByStock = () => {
+          if (loadingGraph.value) return;
+          const kw = graphStockInput.value.trim();
+          if (!kw) return;
+          graphEtfInput.value = '';
+          loadGraph({ stock_keyword: kw });
+        };
+
+        const resetGraphOverview = () => {
+          if (loadingGraph.value) return;
+          graphEtfInput.value = '';
+          graphStockInput.value = '';
+          loadGraph({ top_etfs: 30, top_holdings_per_etf: 12, min_weight: 0.5 });
+        };
+
         // 點擊視窗外部關閉搜尋下拉
         window.addEventListener('click', () => {
           showSearchDropdown.value = false;
+        });
+        window.addEventListener('resize', () => {
+          if (activeTab.value === 'graph' && graph3dInstance) {
+            const container = document.getElementById('graph3dContainer');
+            if (container) {
+              graph3dInstance.width(container.clientWidth || 720).height(container.clientHeight || 600);
+            }
+          }
         });
 
         onMounted(async () => {
@@ -1638,6 +2251,19 @@
           isPremium,
           formatPremium,
           getPriceDiff,
+          graphEtfInput,
+          graphStockInput,
+          loadingGraph,
+          graphError,
+          graphSummary,
+          selectedGraphNode,
+          selectedNodeConnections,
+          focusGraphNode,
+          clearGraphSelection,
+          resetGraphCamera,
+          searchGraphByETF,
+          searchGraphByStock,
+          resetGraphOverview,
         };
       }
     }).mount('#app');

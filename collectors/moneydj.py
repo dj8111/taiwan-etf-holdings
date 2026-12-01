@@ -24,8 +24,15 @@ class MoneyDJCollector(BaseCollector):
         self.code_resolver = code_resolver or get_default_resolver()
 
     def fetch_holdings(self, etf_code: str, target_date: Optional[date] = None) -> Optional[ETFPayload]:
-        url = f"{self.BASE_URL}?etfid={etf_code}.TW"
-        resp = requests.get(url, headers=self.headers, timeout=15)
+        cleaned_code = (etf_code or "").strip().upper()
+        if not re.match(r"^[A-Z0-9]{4,12}$", cleaned_code):
+            return None
+        resp = requests.get(
+            self.BASE_URL,
+            params={"etfid": f"{cleaned_code}.TW"},
+            headers=self.headers,
+            timeout=15,
+        )
         if resp.status_code != 200:
             return None
 

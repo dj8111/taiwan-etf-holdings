@@ -7,6 +7,8 @@ Taiwan & Foreign Stock Name -> Stock Code Resolver
 import json
 import os
 import re
+import threading
+import time
 from typing import Dict, Optional
 import requests
 from bs4 import BeautifulSoup
@@ -55,6 +57,8 @@ class StockCodeResolver:
         self._foreign_cache: Dict[str, str] = {}
         self._sec_norm_to_code: Dict[str, str] = {}
         self._loaded = False
+        self._last_attempt_time = 0.0
+        self._lock = threading.RLock()
         self.foreign_cache_path = foreign_cache_path
         self.headers = {
             "User-Agent": (
@@ -107,45 +111,50 @@ class StockCodeResolver:
         """
         載入並快取台股 ISIN + 海外股票代號快取 + SEC 美股清單，回傳合併對照表
         """
-        if self._loaded and not force:
+        with self._lock:
+            if self._loaded and not force:
+                return self.get_combined_map()
+            # 防止上游網路失敗時於單次批次迴圈中重複請求
+            if not force and self._last_attempt_time > 0.0 and (time.monotonic() - self._last_attempt_time) < 60.0:
+                return self.get_combined_map()
+            self._last_attempt_time = time.monotonic()
+
+            self._load_foreign_cache()
+            if include_sec:
+                self._load_sec_tickers()
+
+            mapping: Dict[str, str] = {}
+            for url in self.ISIN_URLS:
+                try:
+                    resp = requests.get(url, headers=self.headers, timeout=30)
+                    if resp.status_code != 200:
+                        continue
+                    # TWSE ISIN 頁面採用 MS950 (cp950) 編碼，使用 cp950 可正確解碼如「啟碁」等字元
+                    html = resp.content.decode("cp950", errors="replace")
+                    soup = BeautifulSoup(html, "html.parser")
+
+                    current_section = ""
+                    for tr in soup.find_all("tr"):
+                        tds = [td.get_text(strip=True) for td in tr.find_all("td")]
+                        if len(tds) == 1:
+                            current_section = tds[0]
+                            continue
+                        if len(tds) < 6 or "權證" in current_section:
+                            continue
+
+                        parts = re.split(r"[\s\u3000]+", tds[0], maxsplit=1)
+                        if len(parts) != 2:
+                            continue
+                        code, name = parts[0].strip().upper(), parts[1].strip()
+                        if code and name and name not in mapping:
+                            mapping[name] = code
+                except Exception as exc:
+                    print(f"[!] 載入 ISIN 對照表失敗 ({url}): {exc}")
+
+            if mapping:
+                self._name_to_code = mapping
+                self._loaded = True
             return self.get_combined_map()
-
-        self._load_foreign_cache()
-        if include_sec:
-            self._load_sec_tickers()
-
-        mapping: Dict[str, str] = {}
-        for url in self.ISIN_URLS:
-            try:
-                resp = requests.get(url, headers=self.headers, timeout=30)
-                if resp.status_code != 200:
-                    continue
-                # TWSE ISIN 頁面採用 MS950 (cp950) 編碼，使用 cp950 可正確解碼如「啟碁」等字元
-                html = resp.content.decode("cp950", errors="replace")
-                soup = BeautifulSoup(html, "html.parser")
-
-                current_section = ""
-                for tr in soup.find_all("tr"):
-                    tds = [td.get_text(strip=True) for td in tr.find_all("td")]
-                    if len(tds) == 1:
-                        current_section = tds[0]
-                        continue
-                    if len(tds) < 6 or "權證" in current_section:
-                        continue
-
-                    parts = re.split(r"[\s\u3000]+", tds[0], maxsplit=1)
-                    if len(parts) != 2:
-                        continue
-                    code, name = parts[0].strip().upper(), parts[1].strip()
-                    if code and name and name not in mapping:
-                        mapping[name] = code
-            except Exception as exc:
-                print(f"[!] 載入 ISIN 對照表失敗 ({url}): {exc}")
-
-        if mapping:
-            self._name_to_code = mapping
-            self._loaded = True
-        return self.get_combined_map()
 
     def get_combined_map(self) -> Dict[str, str]:
         combined: Dict[str, str] = {}
@@ -181,6 +190,7 @@ class StockCodeResolver:
 
 
 _DEFAULT_RESOLVER: Optional[StockCodeResolver] = None
+_DEFAULT_RESOLVER_LOCK = threading.Lock()
 
 
 def get_default_resolver() -> StockCodeResolver:
@@ -188,6 +198,7 @@ def get_default_resolver() -> StockCodeResolver:
     取得共用單例 StockCodeResolver，避免批次抓取時重複下載對照表
     """
     global _DEFAULT_RESOLVER
-    if _DEFAULT_RESOLVER is None:
-        _DEFAULT_RESOLVER = StockCodeResolver()
-    return _DEFAULT_RESOLVER
+    with _DEFAULT_RESOLVER_LOCK:
+        if _DEFAULT_RESOLVER is None:
+            _DEFAULT_RESOLVER = StockCodeResolver()
+        return _DEFAULT_RESOLVER

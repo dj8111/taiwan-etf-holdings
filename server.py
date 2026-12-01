@@ -4,6 +4,8 @@ Provides RESTful APIs and serves the frontend Web application.
 """
 
 import os
+import re
+import threading
 from datetime import date, datetime
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, HTTPException, Query
@@ -16,17 +18,33 @@ from db.models import init_db, ETFFund, ETFHolding, ETFNav
 from db.repository import ETFRepository
 from github_sync import sync_from_github, get_sync_status, get_remote_commit_info
 
+_ETF_CODE_RE = re.compile(r"^[A-Z0-9]{4,12}$")
+_db_lock = threading.Lock()
+
 # 初始化資料庫連線與動態工廠
 engine, SessionFactory = init_db()
 
+
+def _validate_etf_code(code: str) -> str:
+    cleaned = (code or "").strip().upper()
+    if not _ETF_CODE_RE.match(cleaned):
+        raise HTTPException(status_code=400, detail="ETF 代號格式不正確")
+    return cleaned
+
+
 def get_session():
-    return SessionFactory()
+    with _db_lock:
+        factory = SessionFactory
+    return factory()
+
 
 def reload_db():
     global engine, SessionFactory
-    if engine:
-        engine.dispose()
-    engine, SessionFactory = init_db()
+    with _db_lock:
+        if engine:
+            engine.dispose()
+        engine, SessionFactory = init_db()
+
 
 app = FastAPI(
     title="台灣股市 ETF 持股與淨值查詢系統",
@@ -34,12 +52,14 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# 支援跨來源存取 (CORS)
+# 支援跨來源存取 (CORS)：預設僅允許本地前端來源
+_cors_env = os.environ.get("ETF_CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000")
+_allowed_origins = [o.strip() for o in _cors_env.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=_allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -49,7 +69,7 @@ def get_stats():
     """
     取得全市場資料庫概況統計
     """
-    with SessionFactory() as session:
+    with get_session() as session:
         total_funds = session.query(ETFFund).count()
         total_holdings = session.query(ETFHolding).count()
         total_navs = session.query(ETFNav).count()
@@ -91,19 +111,18 @@ def get_github_status_api():
         "repo_name": "dj8111/taiwan-etf-holdings",
         "repo_url": "https://github.com/dj8111/taiwan-etf-holdings",
         "last_sync_time": sync_status.get("last_sync_time"),
-        "current_sha": sync_status.get("last_commit_sha", "main"),
+        "current_sha": sync_status.get("last_commit_sha") or "main",
         "remote_sha": remote_info.get("sha") if remote_info.get("success") else None,
         "remote_commit_date": remote_info.get("commit_date"),
         "remote_message": remote_info.get("message"),
         "has_update": (
-            remote_info.get("success") and 
+            remote_info.get("success") and
             remote_info.get("sha") != sync_status.get("last_commit_sha")
         )
     }
 
 
 @app.post("/api/github/sync")
-@app.get("/api/github/sync")
 def trigger_github_sync(force: bool = False):
     """
     手動或自動觸發自 GitHub 遠端儲存庫同步最新 etf_data.db 與報表
@@ -113,24 +132,34 @@ def trigger_github_sync(force: bool = False):
         if engine:
             engine.dispose()
 
-    result = sync_from_github(dispose_callback=dispose, force=force)
-    # 同步完成後重新載入資料庫連線
-    reload_db()
+    with _db_lock:
+        result = sync_from_github(dispose_callback=dispose, force=force)
+        if engine:
+            engine.dispose()
+        global SessionFactory
+        engine, SessionFactory = init_db()
     return result
 
 
 @app.get("/api/etfs")
-def get_etf_list(query: Optional[str] = None):
+def get_etf_list(
+    query: Optional[str] = Query(None, max_length=100),
+    limit: int = Query(500, ge=1, le=1000),
+):
     """
     取得所有 ETF 清單，包含最新淨值與持股概要
     支援 query 關鍵字過濾（代號或名稱）
     """
-    with SessionFactory() as session:
+    with get_session() as session:
         q = session.query(ETFFund)
         if query:
-            q = q.filter((ETFFund.etf_code.contains(query)) | (ETFFund.name.contains(query)))
-        
-        funds = q.order_by(asc(ETFFund.etf_code)).all()
+            kw = query.strip()
+            q = q.filter(
+                (ETFFund.etf_code.contains(kw.upper(), autoescape=True))
+                | (ETFFund.name.contains(kw, autoescape=True))
+            )
+
+        funds = q.order_by(asc(ETFFund.etf_code)).limit(limit).all()
 
         # 批次查詢最新淨值
         subq_nav = (
@@ -172,8 +201,8 @@ def get_etf_summary(code: str):
     """
     取得指定 ETF 的詳細指標摘要
     """
-    code = code.upper()
-    with SessionFactory() as session:
+    code = _validate_etf_code(code)
+    with get_session() as session:
         fund = session.query(ETFFund).filter_by(etf_code=code).first()
         if not fund:
             raise HTTPException(status_code=404, detail=f"找不到 ETF: {code}")
@@ -218,8 +247,8 @@ def get_etf_nav_history(code: str, limit: int = Query(180, ge=1, le=1000)):
     """
     取得指定 ETF 的歷史每單位淨值、收盤市價、折溢價走勢 (按日期升冪排序)
     """
-    code = code.upper()
-    with SessionFactory() as session:
+    code = _validate_etf_code(code)
+    with get_session() as session:
         navs = (
             session.query(ETFNav)
             .filter(ETFNav.etf_code == code)
@@ -247,8 +276,8 @@ def get_etf_dates(code: str):
     """
     取得特定 ETF 存在持股紀錄的所有歷史日期清單
     """
-    code = code.upper()
-    with SessionFactory() as session:
+    code = _validate_etf_code(code)
+    with get_session() as session:
         repo = ETFRepository(session)
         dates = repo.get_available_dates(code)
         return [d.strftime("%Y-%m-%d") for d in dates]
@@ -260,8 +289,8 @@ def get_etf_holdings(code: str, date_str: Optional[str] = Query(None, alias="dat
     取得指定 ETF 在指定日期的成分股權重與股數清單 (預設為最新日期)
     包含前後期歷史更新日期資訊
     """
-    code = code.upper()
-    with SessionFactory() as session:
+    code = _validate_etf_code(code)
+    with get_session() as session:
         repo = ETFRepository(session)
         
         all_dates = repo.get_available_dates(code)
@@ -320,14 +349,18 @@ def get_etf_holdings(code: str, date_str: Optional[str] = Query(None, alias="dat
 
 
 @app.get("/api/etf/{code}/stock_history")
-def get_stock_history_in_etf(code: str, stock: str = Query(..., min_length=1)):
+def get_stock_history_in_etf(
+    code: str,
+    stock: str = Query(..., min_length=1, max_length=100),
+    limit: int = Query(500, ge=1, le=1000),
+):
     """
     查詢特定成分股在該 ETF 的歷史權重與持有股數走勢軌跡
     """
-    code = code.upper()
-    with SessionFactory() as session:
+    code = _validate_etf_code(code)
+    with get_session() as session:
         repo = ETFRepository(session)
-        history = repo.get_stock_history_in_etf(code, stock)
+        history = repo.get_stock_history_in_etf(code, stock.strip(), limit=limit)
         return history
 
 
@@ -340,14 +373,14 @@ def compare_etf_holdings_diff(
     """
     成分股換股分析：比對兩個歷史日期间的權重增減、新納入與剔除成分股
     """
-    code = code.upper()
+    code = _validate_etf_code(code)
     try:
         d_old = datetime.strptime(date_old, "%Y-%m-%d").date()
         d_new = datetime.strptime(date_new, "%Y-%m-%d").date()
     except ValueError:
         raise HTTPException(status_code=400, detail="日期格式必須為 YYYY-MM-DD")
 
-    with SessionFactory() as session:
+    with get_session() as session:
         repo = ETFRepository(session)
         diff_result = repo.compare_etf_dates(code, d_old, d_new)
         return {
@@ -359,14 +392,49 @@ def compare_etf_holdings_diff(
 
 
 @app.get("/api/search/stock")
-def search_stock_across_etfs(keyword: str = Query(..., min_length=1)):
+def search_stock_across_etfs(
+    keyword: str = Query(..., min_length=1, max_length=100),
+    limit: int = Query(200, ge=1, le=500),
+):
     """
     跨 ETF 追蹤個股：查詢市場上哪些 ETF 持有該成分股及各自權重
     """
-    with SessionFactory() as session:
+    with get_session() as session:
         repo = ETFRepository(session)
-        results = repo.find_stock_across_etfs(keyword)
+        results = repo.find_stock_across_etfs(keyword.strip(), limit=limit)
         return results
+
+
+@app.get("/api/graph")
+def get_knowledge_graph(
+    etf_code: Optional[str] = Query(None, max_length=12),
+    stock_keyword: Optional[str] = Query(None, max_length=100),
+    category: Optional[str] = Query(None, max_length=50),
+    min_weight: float = Query(0.0, ge=0.0, le=100.0),
+    top_etfs: int = Query(30, ge=1, le=80),
+    top_holdings_per_etf: int = Query(15, ge=1, le=200),
+):
+    """
+    取得最新一期 ETF 與成分股的 3D 知識圖譜資料 (Nodes + Links)
+    """
+    clean_etf = _validate_etf_code(etf_code) if (etf_code and etf_code.strip()) else None
+    clean_stock = stock_keyword.strip() if (stock_keyword and stock_keyword.strip()) else None
+    clean_cat = category.strip() if (category and category.strip()) else None
+
+    with get_session() as session:
+        if clean_etf:
+            fund = session.query(ETFFund).filter_by(etf_code=clean_etf).first()
+            if not fund:
+                raise HTTPException(status_code=404, detail=f"找不到 ETF: {clean_etf}")
+        repo = ETFRepository(session)
+        return repo.build_knowledge_graph(
+            etf_code=clean_etf,
+            stock_keyword=clean_stock,
+            category=clean_cat,
+            min_weight=min_weight,
+            top_etfs=top_etfs,
+            top_holdings_per_etf=top_holdings_per_etf,
+        )
 
 
 # 掛載靜態網頁與首頁路由

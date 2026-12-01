@@ -463,6 +463,17 @@ def main():
     web_parser.add_argument("--port", type=int, default=8000, help="網頁伺服器連接埠 (預設 8000)")
     web_parser.add_argument("--host", default="127.0.0.1", help="綁定主機位址 (預設 127.0.0.1)")
 
+    # mcp 命令
+    mcp_parser = subparsers.add_parser("mcp", help="啟動直接查詢 GitHub 資料的 MCP Server")
+    mcp_parser.add_argument(
+        "--transport",
+        choices=["stdio", "streamable-http", "sse"],
+        default="stdio",
+        help="MCP 傳輸協定 (預設 stdio)",
+    )
+    mcp_parser.add_argument("--port", type=int, default=8001, help="HTTP 連接埠 (預設 8001)")
+    mcp_parser.add_argument("--host", default="127.0.0.1", help="綁定主機位址 (預設 127.0.0.1)")
+
     args = parser.parse_args()
 
     if args.command == "fetch":
@@ -492,6 +503,9 @@ def main():
     elif args.command == "web":
         from server import run_server
         run_server(host=args.host, port=args.port)
+    elif args.command == "mcp":
+        from mcp_server import run_mcp_server
+        run_mcp_server(transport=args.transport, host=args.host, port=args.port)
     else:
         print("未指定子命令，常用命令:")
         print("  python main.py fetch-nav          更新全市場 364 檔 ETF 每日淨值與折溢價")

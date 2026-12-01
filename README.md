@@ -49,4 +49,31 @@ python main.py search 台積電
 
 # 匯出最新快照與全歷史 CSV
 python main.py export --dir data
+
+# 啟動 MCP Server（直接同步並唯讀查詢 GitHub 最新 ETF 資料庫）
+python mcp_server.py
+# 或透過 main.py 啟動
+python main.py mcp
+```
+
+---
+
+## 🤖 MCP Server（直接查詢 GitHub 資料）
+
+透過 [mcp_server.py](mcp_server.py) 提供標準 Model Context Protocol 介面，會自動從 GitHub (`dj8111/taiwan-etf-holdings`) 同步並以唯讀 SQLite 快照查詢，不需手動下載資料庫即可供 AI 客戶端使用：
+
+- **Tools**：`get_market_stats`、`list_etfs`、`get_etf_summary`、`get_etf_holdings`、`get_etf_nav_history`、`compare_etf_holdings`、`search_stock_in_etfs`、`get_stock_weight_history`、`query_knowledge_graph`、`sync_github_data`
+- **Resources**：`etf://stats`、`etf://graph`、`etf://etf/{etf_code}/holdings`
+
+MCP 客戶端設定範例（`stdio` 模式）：
+
+```json
+{
+  "mcpServers": {
+    "taiwan-etf": {
+      "command": "c:\\001_Dev\\005_ETF持股\\.venv\\Scripts\\python.exe",
+      "args": ["c:\\001_Dev\\005_ETF持股\\mcp_server.py"]
+    }
+  }
+}
 ```
